@@ -86,6 +86,14 @@ func LoadConfig() *Config {
 	if err != nil {
 		log.Println("No .env file found, using environment variables")
 	}
+	// Normalize Gross base URL:
+	// some envs set GROSS_BASE_URL as "https://gross.uz/ru", while code may append "/ru/..." paths.
+	// To avoid double "/ru/ru/..." we trim the trailing locale segment here.
+	grossBaseURL := getenvOrDefault("GROSS_BASE_URL", "https://gross.uz")
+	grossBaseURL = strings.TrimRight(grossBaseURL, "/")
+	if strings.HasSuffix(grossBaseURL, "/ru") {
+		grossBaseURL = strings.TrimSuffix(grossBaseURL, "/ru")
+	}
 	return &Config{
 		DBHost:           os.Getenv("DB_HOST"),
 		DBPort:           os.Getenv("DB_PORT"),
@@ -113,7 +121,7 @@ func LoadConfig() *Config {
 		ClickMerchantID:  os.Getenv("CLICK_MERCHANT_ID"),
 		PaymeMerchantID:  os.Getenv("PAYME_MERCHANT_ID"),
 		PaymentReturnURL: getenvOrDefault("PAYMENT_RETURN_URL", "https://your-domain.com/payment/return"),
-		GrossBaseURL:     getenvOrDefault("GROSS_BASE_URL", "https://gross.uz"),
+		GrossBaseURL:     grossBaseURL,
 		GrossLogin:       os.Getenv("GROSS_LOGIN"),
 		GrossPassword:    os.Getenv("GROSS_PASSWORD"),
 		EuroasiaBaseURL:    getenvOrDefault("EUROASIA_BASE_URL", "https://api.example.com"),

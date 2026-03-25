@@ -1,0 +1,86 @@
+/api/mini-casco/getTariffs GET
+
+{
+    "tariffs": [
+        {
+            "id": 0,
+            "name": "Basic",
+            "color": "background-color: #eee;",
+            "price": 60000,
+            "description_uz": "Mijoz aybdor bo‘lsa ham YTH ro‘y berganida 10 000 000 so‘mgacha zarar qoplab beriladi",
+            "description_ru": "Покрытие на сумму до 10 000 000 сум в случае повреждения вашего авто в ДТП, даже если вы виноваты",
+            "description_en": "Coverage up to UZS 10,000,000 in case of damage to your car in an accident, even if you are at fault",
+            "liability": 10000000
+        },
+        {
+            "id": 1,
+            "name": "Comfort",
+            "color": "background-color: #eee;",
+            "price": 90000,
+            "description_uz": "Mijoz aybdor bo‘lsa ham YTH ro‘y berganida 20 000 000 so‘mgacha zarar qoplab beriladi",
+            "description_ru": "Покрытие на сумму до 20 000 000 сум в случае повреждения вашего авто в ДТП, даже если вы виноваты",
+            "description_en": "Coverage up to UZS 20,000,000 in case of damage to your car in an accident, even if you are at fault",
+            "liability": 20000000
+        },
+        {
+            "id": 2,
+            "name": "Premium",
+            "color": "background-color: #eee;",
+            "price": 110000,
+            "description_uz": "Mijoz aybdor bo‘lsa ham  YTH ro‘y berganida 30 000 000 so‘mgacha zarar qoplab beriladi",
+            "description_ru": "Покрытие на сумму до 30 000 000 сум в случае повреждения вашего авто в ДТП, даже если вы виноваты",
+            "description_en": "Coverage up to UZS 30,000,000 in case of damage to your car in an accident, even if you are at fault",
+            "liability": 30000000
+        }
+    ]
+}
+
+
+
+/api/mini-casco/createPolicy
+
+{
+    "begin_date": "29.03.2026",
+    "gos_number": "30G347HB",
+    "tech_sery": "AAG",
+    "tech_number": "2821343",
+    "phone_number": "974316445",
+    "applicant_pass_seria": "AD",
+    "applicant_pass_number": "5085362",
+    "applicant_birthday": "18.06.1979",
+    "program_id": 0,
+    "premium": 60000,
+    "liability": 10000000
+}
+//applicant_birthday bilan yuboradigan bo'lsa applicant_pinfl="null" ,
+//applicant_pinfl bilan yuboradigan bo'lsa applicant_birthday="null" ,
+
+{
+    "order_id": 7680,
+    "contract_id": 1500620,
+    "click": "https://my.click.uz/services/pay?service_id=28945&merchant_id=28945&amount=60000&transaction_param=1500620&return_url=https://api.neoinsurance.uz/api/minikasko/getPolis?check=bS0xNTAwNjIw",
+    "payme": "https://checkout.paycom.uz/Yz1odHRwczovL2FwaS5uZW9pbnN1cmFuY2UudXovYXBpL21pbmlrYXNrby9nZXRQb2xpcz9jaGVjaz1iUzB4TlRBd05qSXc7Y3Q9MjAwMDA7bT02NTBkYWE3ZTFlNmM1N2Y3NGE4MDhhZGE7YWMua2V5PTE1MDA2MjA7YT02MDAwMDAw"
+}
+
+
+/api/mini-casco/getPolicy
+
+form data : order_id : 7680
+
+esli oplacheno  , esli oplacheno nujno vernut silku na pdf 
+{
+    "error": 0,
+    "message": "PAID",
+    "result": {
+        "pdf_url": "http://api.neoinsurance.uz/api/minikasko/getPolis?check=bS0xNTAwNjM1",
+        "policy_seria": "ENID",
+        "policy_number": "0223328"
+    }
+}
+
+esli ne oplacheno
+{
+    "error": 2,
+    "message": "NO PAID",
+    "result": null
+}

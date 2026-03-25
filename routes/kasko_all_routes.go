@@ -16,6 +16,14 @@ func SetupKaskoAllRoutes(r *gin.Engine) {
 		g.POST("/start", kaskoAll.Start)
 		g.POST("/calculate", kaskoAll.Calculate)
 
+		// Neo mini-casco: тарифы → создание полиса (оплата) → статус/PDF (см. kaskoALL/neoMiniFlow.txt)
+		mini := g.Group("/mini-kasko")
+		{
+			mini.GET("/tariffs", kaskoAll.NeoMiniGetTariffs)
+			mini.POST("/create-policy", kaskoAll.NeoMiniCreatePolicy)
+			mini.POST("/get-policy", kaskoAll.NeoMiniGetPolicy)
+		}
+
 		lookups := g.Group("/lookups")
 		{
 			lookups.GET("/providers", kaskoAll.LookupsProviders)

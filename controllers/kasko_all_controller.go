@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -97,18 +98,19 @@ const (
 // Важно: мы делаем «максимальное сравнение»: считаем всё, что можем, а если данных не хватает —
 // возвращаем missing_fields по каждому провайдеру.
 type KaskoCalculateRequest struct {
-	SessionID    string          `json:"session_id" binding:"required"`
-	ProductType  KaskoProductType `json:"product_type" binding:"required"`
-	Days         int             `json:"days,omitempty"` // важно для trust; можно поддержать для всех
-	Providers    []string        `json:"providers,omitempty"` // если пусто — считаем всех подходящих
-	Language     string          `json:"language,omitempty"`  // ru/uz/en (если провайдер поддерживает)
+	// SessionID опционален: если пусто — сервер создаёт новую сессию (как POST /start).
+	SessionID   string           `json:"session_id,omitempty"`
+	ProductType KaskoProductType `json:"product_type" binding:"required"`
+	Days        int              `json:"days,omitempty"`      // важно для trust; можно поддержать для всех
+	Providers   []string         `json:"providers,omitempty"` // если пусто — считаем всех подходящих
+	Language    string           `json:"language,omitempty"`  // ru/uz/en (если провайдер поддерживает)
 
 	Vehicle VehicleInput `json:"vehicle,omitempty"`
 	// Full KASKO inputs
-	CarPriceUZS   *int64   `json:"car_price_uzs,omitempty"`   // можно передать сразу (Neo)
-	PercentOfCar  *float64 `json:"percent_of_car,omitempty"`  // Trust (0.1..1.0)
-	AutoNS        *int64   `json:"auto_ns,omitempty"`          // Trust
-	AutoAGO       *int64   `json:"auto_ago,omitempty"`         // Trust
+	CarPriceUZS  *int64   `json:"car_price_uzs,omitempty"`  // можно передать сразу (Neo)
+	PercentOfCar *float64 `json:"percent_of_car,omitempty"` // Trust (0.1..1.0)
+	AutoNS       *int64   `json:"auto_ns,omitempty"`        // Trust
+	AutoAGO      *int64   `json:"auto_ago,omitempty"`       // Trust
 	// Euro KASKO inputs
 	Risks []string `json:"risks,omitempty"` // EuroAsia
 	// Gross inputs
@@ -121,9 +123,9 @@ type KaskoCalculateRequest struct {
 type VehicleInput struct {
 	Year *int `json:"year,omitempty"`
 	// Provider-specific references (если есть)
-	NeoCarPositionID   *int64 `json:"neo_car_position_id,omitempty"`
-	GrossAutoCompID    *int64 `json:"gross_autocomp_id,omitempty"`
-	TrustModelID       *int64 `json:"trust_model_id,omitempty"`
+	NeoCarPositionID *int64 `json:"neo_car_position_id,omitempty"`
+	GrossAutoCompID  *int64 `json:"gross_autocomp_id,omitempty"`
+	TrustModelID     *int64 `json:"trust_model_id,omitempty"`
 	// Optional: keep client selections (not used by providers directly)
 	BrandName string `json:"brand_name,omitempty"`
 	ModelName string `json:"model_name,omitempty"`
@@ -137,7 +139,7 @@ type Money struct {
 
 type Offer struct {
 	Provider    string                 `json:"provider"`
-	ProductType KaskoProductType        `json:"product_type"`
+	ProductType KaskoProductType       `json:"product_type"`
 	PlanName    string                 `json:"plan_name,omitempty"` // Basic/Comfort/Premium/SILVER...
 	PlanID      string                 `json:"plan_id,omitempty"`   // provider-specific id if needed
 	Premium     *Money                 `json:"premium,omitempty"`
@@ -154,10 +156,10 @@ type ProviderResult struct {
 }
 
 type KaskoCalculateResponse struct {
-	SessionID string           `json:"session_id"`
+	SessionID   string           `json:"session_id"`
 	ProductType KaskoProductType `json:"product_type"`
-	Results  []ProviderResult  `json:"results"`
-	Errors   []string          `json:"errors,omitempty"`
+	Results     []ProviderResult `json:"results"`
+	Errors      []string         `json:"errors,omitempty"`
 }
 
 // -------- handlers ----------
@@ -169,12 +171,28 @@ func (kc *KaskoAllController) Calculate(c *gin.Context) {
 		return
 	}
 
-	// verify session exists; also update it with last request snapshot
-	if _, err := kc.getSession(req.SessionID); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid session_id", "details": err.Error()})
-		return
+	sessionID := strings.TrimSpace(req.SessionID)
+	newSession := false
+	if sessionID == "" {
+		sessionID = uuid.New().String()
+		newSession = true
+	} else {
+		if _, err := kc.getSession(sessionID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid session_id", "details": err.Error()})
+			return
+		}
 	}
-	kc.saveSession(req.SessionID, map[string]interface{}{"last_calculate_request": req, "updated_at": time.Now().Format(time.RFC3339)})
+	req.SessionID = sessionID
+	now := time.Now().Format(time.RFC3339)
+	snapshot := map[string]interface{}{
+		"last_calculate_request": req,
+		"updated_at":             now,
+	}
+	if newSession {
+		snapshot["created_at"] = now
+		snapshot["source"] = "calculate"
+	}
+	kc.saveSession(sessionID, snapshot)
 
 	providerSet := make(map[string]bool)
 	for _, p := range req.Providers {
@@ -219,10 +237,94 @@ func (kc *KaskoAllController) Calculate(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, KaskoCalculateResponse{
-		SessionID: req.SessionID,
+		SessionID:   sessionID,
 		ProductType: req.ProductType,
-		Results:  results,
+		Results:     results,
 	})
+}
+
+// -------- Neo mini-casco (kaskoALL/neoMiniFlow.txt) — ровно 3 эндпоинта: сырой запрос → сырой ответ.
+// Neo: GET getTariffs, POST createPolicy, POST getPolicy (на сервер добавляется только NEO_BASE_URL + Basic Auth).
+
+func (kc *KaskoAllController) neoMiniForward(c *gin.Context, method, neoPath string, body []byte, contentType string) {
+	base := strings.TrimRight(strings.TrimSpace(kc.cfg.NeoBaseURL), "/")
+	u := base + neoPath
+	var r io.Reader
+	if len(body) > 0 {
+		r = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, u, r)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	req.Header.Set("Authorization", kc.basicAuthHeader(kc.cfg.NeoLogin, kc.cfg.NeoPassword))
+	if al := c.GetHeader("Accept-Language"); al != "" {
+		req.Header.Set("Accept-Language", al)
+	}
+	if ac := c.GetHeader("Accept"); ac != "" {
+		req.Header.Set("Accept", ac)
+	} else {
+		req.Header.Set("Accept", "application/json")
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := kc.cl.Do(req)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "external api error", "details": err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "read response", "details": err.Error()})
+		return
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		c.Header("Content-Type", ct)
+	}
+	c.Status(resp.StatusCode)
+	_, _ = c.Writer.Write(out)
+}
+
+// NeoMiniGetTariffs — GET …/api/mini-casco/getTariffs
+func (kc *KaskoAllController) NeoMiniGetTariffs(c *gin.Context) {
+	kc.neoMiniForward(c, http.MethodGet, "/api/mini-casco/getTariffs", nil, "")
+}
+
+// NeoMiniCreatePolicy — POST …/api/mini-casco/createPolicy (тело как у Neo, обычно JSON).
+func (kc *KaskoAllController) NeoMiniCreatePolicy(c *gin.Context) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body", "details": err.Error()})
+		return
+	}
+	ct := strings.TrimSpace(c.GetHeader("Content-Type"))
+	if ct == "" {
+		ct = "application/json"
+	}
+	kc.neoMiniForward(c, http.MethodPost, "/api/mini-casco/createPolicy", body, ct)
+}
+
+// NeoMiniGetPolicy — POST …/api/mini-casco/getPolicy (как в Neo: form order_id; сырой body пробрасывается).
+// Если body пустой, подставляется order_id из query (?order_id=).
+func (kc *KaskoAllController) NeoMiniGetPolicy(c *gin.Context) {
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body", "details": err.Error()})
+		return
+	}
+	if len(body) == 0 {
+		if q := strings.TrimSpace(c.Query("order_id")); q != "" {
+			body = []byte(url.Values{"order_id": {q}}.Encode())
+		}
+	}
+	ct := strings.TrimSpace(c.GetHeader("Content-Type"))
+	if ct == "" {
+		ct = "application/x-www-form-urlencoded"
+	}
+	kc.neoMiniForward(c, http.MethodPost, "/api/mini-casco/getPolicy", body, ct)
 }
 
 // -------- lookups (provider adapters, v1 minimal) ----------
@@ -759,4 +861,3 @@ func extractNestedInt64(m interface{}, path ...string) int64 {
 	}
 	return extractInt64(cur)
 }
-
